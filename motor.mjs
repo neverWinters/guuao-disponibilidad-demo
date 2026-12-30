@@ -34,7 +34,8 @@ export function ejemplo() {
     ],
     variantes: [
       { sku: 'A1', producto: 'audio', nombre: 'Azul', precio: 2900, stock: { N: 0, S: 0, E: 0, V: 0 },
-        lote: { id: 'L1', fecha: '2027-01-08', unidades: 4, activo: true, sedes: { tiendas: ['N','S'] } } },
+        lote: { id: 'L1', fecha: '2027-01-08', unidades: 4, activo: true, sedes: { tiendas: ['N','S'] },
+          soloReserva: false, pagoAlLlegar: false } },
       { sku: 'A2', producto: 'audio', nombre: 'Verde', precio: 2900, stock: { N: 0, S: 0, E: 0, V: null } },
       { sku: 'C1', producto: 'foto', nombre: 'Gris', precio: 7900, stock: { N: 0, S: 2, E: 0, V: 0 } },
       { sku: 'L1', producto: 'luz', nombre: 'Blanca', precio: 1000, precios: { S: 1150 },
@@ -67,13 +68,22 @@ export function crearMotor(datos = ejemplo()) {
   }
   const visible = (v, id) => v && tiendas.has(id) && incluye(productos.get(v.producto).alcance, id)
     && incluye(v.alcance, id)
+  const exclusiva = (v,id) => Boolean(v.lote?.soloReserva && incluye(v.lote.sedes, id))
+  const esperaLlegada = p => p.estado === 'pagada' || p.estado === 'confirmada'
   const colas = new Map([...variantes.keys()].map(sku => [sku, new Set()]))
-  for (const p of pedidos.values()) if (p.estado === 'pagada') colas.get(p.sku).add(p.id)
+  // Los pedidos anteriores a la modalidad sin adelanto ya estaban pagados. No heredan reglas posteriores.
+  for (const p of pedidos.values()) {
+    if (p.tipo !== 'reserva') continue
+    p.soloReserva ??= false
+    p.pagoAlLlegar ??= false
+    p.cobrado ??= p.pagoAlLlegar ? 0 : p.importe
+    if (esperaLlegada(p)) colas.get(p.sku).add(p.id)
+  }
   const pendientes = v => [...colas.get(v.sku)].map(id => pedidos.get(id))
   const saldo = v => v.lote ? v.lote.unidades - v.recibidas - colas.get(v.sku).size : 0
   function asignar(p) {
     colas.get(p.sku).delete(p.id)
-    p.estado = 'lista'
+    p.estado = p.pagoAlLlegar ? 'pendiente_pago' : 'lista'
     p.origen = 'central'
   }
   const validarVariante = v => {
@@ -84,8 +94,11 @@ export function crearMotor(datos = ejemplo()) {
     for (const [id, n] of Object.entries(v.precios)) exigir(tiendas.has(id) && entero(n) && n > 0, 'precio_invalido')
     if (v.lote) {
       const l = v.lote
+      if (!Object.hasOwn(l,'soloReserva')) l.soloReserva = false
+      if (!Object.hasOwn(l,'pagoAlLlegar')) l.pagoAlLlegar = false
       validarAlcance(l.sedes)
       exigir(texto(l.id) && fecha(l.fecha) && entero(l.unidades) && typeof l.activo === 'boolean', 'lote_invalido')
+      exigir(typeof l.soloReserva === 'boolean' && typeof l.pagoAlLlegar === 'boolean','lote_invalido')
       exigir(saldo(v) >= 0, 'cupo_comprometido')
     }
   }
@@ -95,7 +108,7 @@ export function crearMotor(datos = ejemplo()) {
     v.avisos ??= true
     v.precios ??= {}
     v.stock ??= {}
-    v.recibidas = d.estado ? v.recibidas : 0
+    v.recibidas = d.estado ? v.recibidas ?? 0 : 0
     exigir(entero(v.recibidas), 'entrada_invalida')
     validarVariante(v)
   }
@@ -116,6 +129,7 @@ export function crearMotor(datos = ejemplo()) {
   function pausa(a) {
     const v = variantes.get(a.sku)
     if (!visible(v, a.tienda)) return 'fuera_de_alcance'
+    if (exclusiva(v, a.tienda)) return 'solo_reserva'
     if (!v.avisos) return 'avisos_desactivados'
     return null
   }
@@ -152,17 +166,23 @@ export function crearMotor(datos = ejemplo()) {
     if (!visible(v, tienda)) return { visible: false }
     const stock = v.stock[tienda] ?? null
     const precio = v.precios[tienda] ?? v.precio
-    const otras = [...tiendas.values()].filter(t => t.id !== tienda && visible(v, t.id) && v.stock[t.id] > 0)
+    // Pausar el lote o agotar su cupo no convierte automáticamente las unidades locales en venta directa.
+    const soloReserva = exclusiva(v,tienda)
+    const otras = soloReserva ? [] : [...tiendas.values()].filter(t =>
+      t.id !== tienda && visible(v, t.id) && !exclusiva(v,t.id) && v.stock[t.id] > 0)
       .map(t => ({ id: t.id, nombre: t.nombre, precio: v.precios[t.id] ?? v.precio }))
     const l = v.lote
-    const admite = stock === 0 && l?.activo && l.fecha >= hoy && incluye(l.sedes, tienda)
+    const admite = stock !== null && (stock === 0 || soloReserva) && l?.activo && l.fecha >= hoy && incluye(l.sedes, tienda)
     const cupo = admite ? saldo(v) : 0
-    const accion = stock === null ? 'sin_dato' : stock > 0 ? 'comprar' : cupo > 0 ? 'reservar'
+    const pagoAlLlegar = Boolean(l?.pagoAlLlegar && (soloReserva || admite))
+    const accion = cupo > 0 ? 'reservar' : soloReserva ? 'reserva_cerrada'
+      : stock === null ? 'sin_dato' : stock > 0 ? 'comprar'
       : otras.length ? 'otra_tienda' : v.avisos ? 'avisar' : 'agotado'
-    const oferta = stock > 0 ? { sku, tienda, precio } :
-      cupo > 0 ? { sku, tienda, precio, lote: l.id, fecha: l.fecha } : null
+    const oferta = accion === 'comprar' ? { sku, tienda, precio } :
+      cupo > 0 ? { sku, tienda, precio, lote: l.id, fecha: l.fecha, soloReserva, pagoAlLlegar } : null
     return { visible: true, sku, tienda, producto: productos.get(v.producto).nombre, variante: v.nombre,
-      stock, precio, otras, cupo, accion, oferta, permiteAviso: stock === 0 && v.avisos }
+      stock, precio, otras, cupo, accion, oferta, soloReserva, pagoAlLlegar,
+      permiteAviso: stock === 0 && v.avisos && !soloReserva }
   }
   const catalogo = tienda => [...variantes.keys()].map(sku => ver(sku, tienda)).filter(x => x.visible)
 
@@ -180,8 +200,9 @@ export function crearMotor(datos = ejemplo()) {
   // Un ID representa un intento de pago. La aprobación y la toma del cupo son indivisibles aquí.
   function pagar(reserva, { id, cuenta, oferta, aprobado = true }) {
     exigir(texto(id) && texto(cuenta) && oferta, 'pago_invalido')
-    const { sku, tienda, precio, lote, fecha: promesa } = oferta
-    const firma = clave(reserva, cuenta, sku, tienda, precio, lote, promesa)
+    const { sku, tienda, precio, lote, fecha: promesa, soloReserva = false, pagoAlLlegar = false } = oferta
+    const modalidad = soloReserva || pagoAlLlegar ? [soloReserva,pagoAlLlegar] : []
+    const firma = clave(reserva, cuenta, sku, tienda, precio, lote, promesa, ...modalidad)
     if (pagos.has(id)) {
       exigir(pagos.get(id) === firma, 'id_reutilizado')
       return copia(pedidos.get(id))
@@ -190,10 +211,12 @@ export function crearMotor(datos = ejemplo()) {
     exigir(actual.visible, 'no_publicado')
     exigir(actual.accion === (reserva ? 'reservar' : 'comprar'), 'sin_disponibilidad')
     exigir(precio === actual.precio && lote === actual.oferta.lote && promesa === actual.oferta.fecha, 'oferta_modificada')
+    exigir(soloReserva === actual.soloReserva && pagoAlLlegar === actual.pagoAlLlegar, 'oferta_modificada')
     exigir(aprobado === true, 'pago_rechazado')
     if (!reserva) variantes.get(sku).stock[tienda]--
     const pedido = { id, cuenta, sku, tienda, tipo: reserva ? 'reserva' : 'compra', importe: precio, reintegro: 0,
-      estado: reserva ? 'pagada' : 'lista', ...(reserva ? { lote, promesa } : {}) }
+      estado: reserva ? (pagoAlLlegar ? 'confirmada' : 'pagada') : 'lista',
+      ...(reserva ? { lote, promesa, soloReserva, pagoAlLlegar, cobrado: pagoAlLlegar ? 0 : precio } : {}) }
     pagos.set(id, firma)
     pedidos.set(id, pedido)
     if (reserva) colas.get(sku).add(id)
@@ -231,10 +254,20 @@ export function crearMotor(datos = ejemplo()) {
     exigir(p && p.cuenta === cuenta, 'pedido_desconocido')
     return p
   }
+  function pagarReserva({ id, cuenta, aprobado = true }) {
+    const p = pedidoPropio(id, cuenta)
+    exigir(p.tipo === 'reserva' && p.pagoAlLlegar && p.estado !== 'cancelada','pago_no_pendiente')
+    if (p.cobrado === p.importe) return copia(p)
+    exigir(p.estado === 'pendiente_pago','pago_no_pendiente')
+    exigir(aprobado === true,'pago_rechazado')
+    p.cobrado = p.importe
+    p.estado = 'lista'
+    return copia(p)
+  }
   function despachar({ id, cuenta }) {
     const p = pedidoPropio(id, cuenta)
     if (p.estado === 'despachada') return copia(p)
-    exigir(p.estado === 'lista', 'no_despachable')
+    exigir(p.estado === 'lista' && (p.tipo !== 'reserva' || p.cobrado === p.importe), 'no_despachable')
     p.estado = 'despachada'
     return copia(p)
   }
@@ -242,10 +275,10 @@ export function crearMotor(datos = ejemplo()) {
     const p = pedidoPropio(id, cuenta)
     if (p.estado === 'cancelada') return copia(p)
     exigir(p.estado !== 'despachada', 'ya_despachada')
-    const asignada = p.estado === 'lista'
-    if (p.estado === 'pagada') colas.get(p.sku).delete(id)
+    const asignada = p.estado === 'lista' || p.estado === 'pendiente_pago'
+    if (esperaLlegada(p)) colas.get(p.sku).delete(id)
     p.estado = 'cancelada'
-    p.reintegro = p.importe
+    p.reintegro = p.cobrado ?? p.importe
     if (p.tipo === 'carrito') {
       for (const { sku, cantidad } of p.lineas) liberar(variantes.get(sku), p.tienda, cantidad)
     } else if (asignada) {
@@ -272,7 +305,7 @@ export function crearMotor(datos = ejemplo()) {
     if (anterior !== 0 || n < 1) return
     revisarAvisos(v.sku, tienda)
   }
-  // Recepción central. Se asigna primero al lote por orden de pago, el sobrante va a una tienda concreta.
+  // Recepción central por orden de confirmación, incluso si el pedido se paga al llegar.
   function recibir({ id, sku, tienda, unidades, lote }) {
     exigir(texto(id) && entero(unidades) && unidades > 0, 'entrada_invalida')
     const firma = clave(sku, tienda, unidades, lote)
@@ -298,7 +331,7 @@ export function crearMotor(datos = ejemplo()) {
   }
   function cuenta(cliente) {
     const mios = a => a.cuenta === cliente
-    const lista = [...pedidos.values()].filter(mios).map(p => p.estado === 'pagada'
+    const lista = [...pedidos.values()].filter(mios).map(p => esperaLlegada(p)
       ? { ...p, retrasada: hoy > p.promesa, prevista: variantes.get(p.sku).lote.fecha } : p)
     const todos = [...suscripciones.values()].filter(mios)
     const pausados = todos.filter(pausa).map(a => ({ ...a, motivo: pausa(a) }))
@@ -318,7 +351,7 @@ export function crearMotor(datos = ejemplo()) {
       vistos.add(sku)
       const a = ver(sku, desde), b = ver(sku, hacia)
       return { sku, cantidad, antes: a.precio ?? null, ahora: b.precio ?? null,
-        disponible: b.visible && b.stock !== null && b.stock >= cantidad }
+        disponible: b.accion === 'comprar' && b.stock >= cantidad }
     })
     return { desde, hacia, lineas, requiereConfirmacion: lineas.length > 0 }
   }
@@ -332,5 +365,5 @@ export function crearMotor(datos = ejemplo()) {
   }
   return { exportar, altaTienda, avanzarHasta, publicar, configurar, ajustar, ver, catalogo, revisarCambio, confirmarCambio, comprarCarrito,
     reservar: x => pagar(true, x), comprar: x => pagar(false, x), recibir, despachar, cancelar,
-    avisar, quitarAviso, cuenta, abrirAviso }
+    pagarReserva, avisar, quitarAviso, cuenta, abrirAviso }
 }
