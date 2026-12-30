@@ -1,0 +1,18 @@
+GUUAO App · Disponibilidad por tienda
+Demostración interactiva de ejemplo.
+
+Los productos, nombres, sedes, precios, cantidades, cuenta y fechas se utilizan
+para ilustrar una experiencia de compra. No constituyen una oferta comercial.
+El pago, la reserva, la recepción, el aviso y el despacho son simulados. El
+ejemplo se guarda en el navegador cuando el almacenamiento está disponible.
+La opción Reiniciar borra la actividad local de esta demo.
+
+La identidad de GUUAO App y las fotografías proceden de los materiales de
+demostración de GUUAO App y GUUAO TECH. Las marcas y fotografías de producto
+pertenecen a sus respectivos titulares. Las fotografías son ilustrativas.
+
+Poppins, copyright 2020 The Poppins Project Authors, bajo SIL Open Font License 1.1.
+Se incluye el texto de la licencia en media/OFL.txt.
+
+Los iconos Lucide y sus componentes derivados de Feather se distribuyen
+con los avisos de sus autores y licencias en media/Lucide-LICENSE.txt.
