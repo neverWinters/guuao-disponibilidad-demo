@@ -579,3 +579,167 @@ legend{font-size:14px;font-weight:600;margin-bottom:10px;letter-spacing:-.02em}
  #panel[data-tab=configurar] .config-save{padding-top:12px}
 }
 
+
+/* Reserva sin adelanto. Configuración del plazo y vista previa en la cuenta. */
+.link-deadline,.deadline-where,.period-row,.duration-group,.policy-steps>div,.notice-product,.notice-title span,.pay-clock b,.window-link,.window-link span,.trial-product,.trial-head,.person-btn{display:flex;align-items:center;gap:9px}
+.link-deadline{color:#0b645a;font-weight:600;font-size:13px;margin:12px 0 0;min-height:36px}
+.link-deadline:hover,.person-btn:hover{color:#ad3908}
+.link-deadline+.hint{margin-top:9px}
+.deadline-editor>.switch-row{margin:16px 0 12px}
+.deadline-where{font-size:12px;color:#60514c;padding:7px 1px;border-bottom:1px solid var(--line);gap:6px}
+.deadline-where span{flex:1}
+.deadline-where button{flex-shrink:0}
+.deadline-fields{padding:16px 16px 13px;background:#faf7f4;border-radius:17px}
+.period-row{justify-content:space-between}
+.period-row>label{font-weight:600;font-size:14px;letter-spacing:-.02em}
+.duration-group{gap:6px}
+.duration-group input,.duration-group select{border:1px solid #d9cfc6;border-radius:10px;background:#fff;height:44px;min-width:0}
+.duration-group input{width:92px;text-align:center;padding:0 7px;font-size:18px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
+.duration-group select{width:110px;padding:0 6px;font-size:14px;font-weight:500;cursor:pointer}
+.quick-periods{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px;margin:13px 0 10px}
+.quick-periods button{font-size:12.5px;font-weight:500;padding:6px 2px;border:1px solid #ded6d0;background:white;border-radius:10px;min-height:38px}
+.quick-periods button[aria-pressed=true]{background:#fff1e7;color:#9a3007;border:1px solid #df521c;box-shadow:0 0 0 .4px #df521c}
+.quick-periods button:hover{border-color:var(--deep)}
+.deadline-fields p,.policy-steps small,.trial-product small,.release-info,.trial-instruction{color:#685e58;font-size:12px;line-height:1.5}
+#period[aria-invalid=true]{border-color:#a32817}
+.invalid{color:#a32817}
+.policy-steps{display:grid;gap:13px;margin:19px 0}
+.policy-steps>div{align-items:flex-start;gap:11px}
+.policy-steps .ico{margin:1px 0 0;color:#0b7463}
+.policy-steps b{display:block;font-size:13px}
+.policy-steps small,.trial-product small{display:block;margin-top:2px}
+.deadline-actions{display:grid;gap:9px}
+.deadline-editor>.text-btn{margin-top:5px}
+.reserve-edit .deadline-fields{padding:12px;margin-top:12px}
+.reserve-edit .release-info{margin:9px 0 0}
+#panel[data-tab=configurar] .config-save{position:sticky;bottom:-3px;z-index:1;background:white;box-shadow:0 14px 0 0 white}
+.pay-notice{padding:15px;border:1px solid #ebe4df;border-radius:19px;margin:5px 0 14px}
+.pay-notice.live{background:linear-gradient(155deg,#effaf5 0%,#fff 58%);border-color:#c7e5da}
+.notice-title{font-size:11px;color:#6d605c}
+.notice-title span:first-child{gap:6px;color:#126252;font-weight:600;font-size:12px}
+.notice-product{gap:11px;margin:15px 0 12px}
+.notice-product .thumb{width:60px;height:70px}
+.notice-product h3{font-size:17px;letter-spacing:-.035em;font-weight:600;margin:0 0 5px}
+.notice-product p,.pay-notice>p,.pay-clock>p{color:#5d514a;font-size:12px;line-height:1.5}
+.notice-product strong{color:var(--ink)}
+.pay-notice>small{display:block;color:#695e58;font-size:10px;margin:11px 0 0;text-align:center}
+.pay-notice>.primary{margin:0;font-size:13px}
+.pay-clock{margin:13px 0 15px;padding:13px 14px;background:#fff3e9;border-radius:14px;color:#892f08}
+.pay-clock .split{flex-wrap:wrap;gap:4px}
+.pay-clock b{gap:5px;font-size:12px}
+.digits{font-variant-numeric:tabular-nums;font-size:inherit;font-weight:600;letter-spacing:.005em;white-space:nowrap}
+.pay-clock .digits{font-size:18px;letter-spacing:-.018em}
+.pay-clock p{margin:5px 0 0;font-size:11.75px;color:#693b26}
+.pay-clock strong{white-space:normal}
+.pay-notice .pay-clock{margin:13px 0}
+.order-state .text-btn{min-height:24px;padding:5px 0 0;font-size:11.5px;gap:3px}
+.preview-help{padding:0 4px;text-align:center;font-size:11.5px}
+#preview-notice .pay-notice{margin-top:12px}
+#preview-notice .notice-product{margin:22px 0 18px}
+#preview-notice .notice-product .thumb{width:70px;height:88px}
+#preview-notice .pay-clock{margin:18px 0;padding:15px}
+/* Prueba de turnos. En móvil las acciones de la demo quedan separadas de las del cliente. */
+.trial-product{background:#f8f5f2;border-radius:16px;padding:13px 15px;gap:14px}
+.trial-product b{font-size:14px;letter-spacing:-.025em}
+.trial-product .thumb{width:52px;height:58px}
+.window-link{justify-content:space-between;color:#564640;font-size:13px;font-weight:500;border-bottom:1px solid var(--line);padding:11px 0}
+.window-link .ico{color:#0b645a}
+.trial-instruction{margin:20px 0 10px}
+.people{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.person-btn{text-align:left;padding:15px 12px;border:1px solid #e5dfda;border-radius:15px;background:white;gap:10px}
+.person-btn[aria-pressed=true]{background:#edf9f5;border-color:#258677;box-shadow:inset 0 0 0 .5px #258677;color:#085949}
+.person-btn>.ico{margin-left:auto;color:#a2380e}
+.person{width:36px;height:36px;flex:none;display:grid;place-items:center;font-weight:600;font-size:15px;background:#fff0e5;color:#a73709;border-radius:50%}
+.person-btn:nth-child(2) .person{background:#e8efff;color:#224a8f}
+.person-btn b{display:block;font-size:14px}
+.person-btn small{display:block;font-size:11.5px;color:#605955;margin-top:2px}
+.trial-note{border-left:3px solid #e6531b;margin:22px 0;padding:1px 0 1px 15px}
+.trial-note b{font-size:16px;letter-spacing:-.025em}
+.trial-note p{font-size:13px;color:#5c514d;margin-top:5px}
+.trial-controls .text-btn{display:none}
+.test-panel>.text-btn{margin-top:10px}
+.trial-tabs{grid-template-columns:repeat(4,minmax(0,1fr))}
+.trial-mobile{display:none}
+@media(max-width:839px){
+ .trial-mobile{display:block;flex:none;border-block:1px solid #ede4dc;background:#fbf7f3;padding:5px var(--edge) 10px;margin-bottom:3px}
+ .trial-head{justify-content:space-between;font-size:12px;line-height:1.3;font-weight:600;letter-spacing:-.02em}
+ .trial-head button{flex-shrink:0;font-size:11px}
+ .trial-mobile .people{gap:7px;margin-bottom:8px}
+ .trial-mobile .person-btn{padding:8px 9px;gap:7px;border-radius:12px}
+ .trial-mobile .person{width:26px;height:26px;font-size:12px}
+ .trial-mobile .person-btn b{font-size:12px}
+ .trial-mobile .person-btn small{font-size:10.5px;margin:0}
+ .trial-mobile .dark{min-height:40px;font-size:12px;padding:9px 4px;border-radius:12px}
+ .trial .pay-notice{padding:13px}
+ .trial .notice-product{margin:8px 0;gap:10px}
+ .trial .pay-clock{margin:10px 0;padding:10px 11px}
+ .trial .pay-notice>small{margin-top:7px}
+ .trial .notice-product .thumb{width:48px;height:58px}
+ .trial .notice-product h3{font-size:16px;margin-bottom:3px}
+ .trial .app-head{padding-top:3px;padding-bottom:4px}
+ .trial .subhead{min-height:35px}
+ .trial .subhead h2{font-size:16px}
+ .trial .pay-notice>.primary{min-height:44px}
+ .trial .tabs{margin-top:1px}
+ .deadline-editor>.switch-row{margin:12px 0}
+ .deadline-where{padding:5px 0}
+ .duration-group select{font-size:16px;width:114px}
+ .policy-steps{margin:15px 0;gap:10px}
+ .deadline-actions .primary,.deadline-actions .outline,.deadline-actions .dark{font-size:13px}
+ #panel[data-tab=configurar] .config-save{bottom:0;box-shadow:0 20px 0 0 white}
+}
+@media(max-width:440px),(min-width:840px) and (max-width:930px){
+ .period-row{gap:5px}
+ .period-row>label{font-size:13px;max-width:105px}
+ .deadline-fields{padding:12px}
+ .duration-group input{width:75px;font-size:16px}
+ .duration-group select{width:104px;padding-inline:3px;font-size:15px}
+ .quick-periods{gap:5px;margin:10px 0 8px}
+ .quick-periods button{font-size:11.5px}
+ .deadline-fields p,.policy-steps small,.release-info{font-size:11.5px}
+}
+@media(max-width:355px){
+ .duration-group select{width:88px;font-size:13px}
+ .duration-group input{width:71px;padding-inline:2px;font-size:15px}
+ .trial-mobile .person-btn{padding:6px;gap:5px}
+ .trial-mobile .person-btn>.ico{display:none}
+ .trial-mobile .person-btn small{font-size:10px}
+ .trial-head{font-size:11.5px}
+ .trial .pay-notice{padding:11px}
+ .pay-clock b{font-size:11px}
+ .pay-clock .digits{font-size:15px}
+ .pay-clock p{font-size:11px}
+ .trial .pay-notice p{font-size:11px}
+ .trial .pay-notice .primary{font-size:12px}
+}
+@media(min-width:840px) and (max-height:850px){
+ #panel[data-tab=plazo]{padding-block:12px}
+ #panel[data-tab=plazo] h1{font-size:29px;margin:10px 0 14px}
+ #panel[data-tab=plazo] .panel-content{margin-top:12px}
+ .deadline-fields{padding:11px 13px}
+ .deadline-editor>.switch-row{margin:10px 0}
+ .policy-steps{margin:13px 0;gap:10px}
+ .deadline-where{padding-block:4px}
+ .deadline-editor .sku-picker{padding-block:6px}
+ .deadline-actions{gap:8px}
+ .deadline-actions button{min-height:43px}
+ .quick-periods{margin:9px 0}
+ .quick-periods button{min-height:35px}
+ .deadline-editor>.text-btn{margin-top:1px}
+ #preview-notice .notice-product{margin:12px 0}
+ #preview-notice .notice-product .thumb{width:62px;height:68px}
+ #preview-notice .pay-clock{margin:13px 0;padding:12px}
+}
+@media(max-width:839px) and (max-height:700px){
+ .trial-mobile{padding-top:1px;padding-bottom:5px}
+ .trial .notice-title{font-size:10px}
+ .trial-mobile .people{margin-bottom:4px}
+ .trial .person-btn{padding-block:5px}
+ .trial .pay-notice{margin:0 0 8px}
+ .trial .pay-clock{margin-block:7px}
+ .trial .notice-product{margin-block:6px}
+ .trial .notice-product .thumb{height:49px}
+ .trial .notice-product h3{font-size:14px}
+ .trial .pay-notice>p{font-size:11px}
+ .trial .pay-notice .primary{min-height:39px}
+}

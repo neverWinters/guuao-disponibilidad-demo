@@ -1,12 +1,15 @@
-import {ejemplo,crearMotor} from './motor.mjs?v=11'
+import {ejemplo,crearMotor,PLAZO_INICIAL,plazoValido} from './motor.mjs?v=12'
 import {icons} from './iconos.mjs'
 
 const app = document.querySelector('#app'), panel = document.querySelector('#panel'), sheets = document.querySelector('#sheets'), stage=document.querySelector('#stage')
 const mobile = window.matchMedia('(max-width: 839px)')
-const STORE_KEY='guuao.disponibilidad.v1', account='demo'
+const STORE_KEY='guuao.disponibilidad.v1'
+const demoNames = {demo:'Camila',segunda:'Diego'}
+let account='demo', trial=false, lastSaved='', trialSource='', ticking=false
+const keyFor = () => trial ? STORE_KEY+'.turnos.'+trialSource : STORE_KEY
 const cases = {
   reserva:{sku:'A1',icon:'CalendarClock',title:'Reserva pagada',line:'Reserva sin inventario y sigue tu pedido hasta el despacho.',short:'Reserva'},
-  'solo-reserva':{sku:'R2',icon:'CalendarCheck',title:'Solo reserva',line:'Aparta sin adelanto y paga cuando llegue a GUUAO.',short:'Solo reserva'},
+  'solo-reserva':{sku:'R2',icon:'CalendarCheck',title:'Solo reserva',line:'Recibe un aviso y paga dentro del plazo de tu reserva.',short:'Solo reserva'},
   tiendas:{sku:'C1',icon:'Store',title:'Disponible en otra tienda',line:'Encuentra una sede con unidades y revisa tu carrito.',short:'Tiendas'},
   avisos:{sku:'R1',icon:'BellRing',title:'Aviso de reposición',line:'Pide un aviso y simula la llegada de unidades.',short:'Avisos'}
 }
@@ -45,6 +48,19 @@ const join = items=>items.join('')
 const nUnits = n=>`${n} ${n===1?'unidad':'unidades'}`
 const date = d=>d?new Intl.DateTimeFormat('es-VE',{day:'numeric',month:'short',year:'numeric',timeZone:'UTC'}).format(new Date(`${d}T12:00:00Z`)).replaceAll('.',''):'Sin fecha'
 const plusDays = (day,n)=>new Date(Date.parse(day)+n*86400000).toISOString().slice(0,10)
+const deCaracas = new Intl.DateTimeFormat('es-VE',{day:'numeric',month:'short',year:'numeric',timeZone:'America/Caracas'})
+const horaCaracas = new Intl.DateTimeFormat('es-VE',{hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23',timeZone:'America/Caracas'})
+const when = ms=>deCaracas.format(ms).replaceAll('.','')+' · '+horaCaracas.format(ms)
+const duration = minutes=>{
+ const [n,u]=minutes%1440===0&&minutes>1440?[minutes/1440,'día']:minutes%60===0?[minutes/60,'hora']:[minutes,'minuto']
+ return `${n} ${u}${n===1?'':'s'}`
+}
+const left = ms=>{
+ const s=Math.max(0,Math.ceil((ms-engine.ahora())/1000))
+ return [Math.floor(s/3600),Math.floor(s/60)%60,s%60].map(v=>String(v).padStart(2,'0')).join(':')
+}
+const countDown = end=>`<time class="digits" role="timer" aria-label="Tiempo para pagar" datetime="${new Date(end).toISOString()}" data-end="${end}">${left(end)}</time>`
+const hashFor = (key,sku=st.sku)=>sku==='R2'?key:`${key}-${sku}`
 const code = prefix=>prefix + String(st.seq++)
 const i=(name,size=20)=>`<svg class="ico" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">${icons[name]||''}</svg>`
 const logo=()=>'<img class="brand" width="167" height="23" src="./media/guuao.svg" alt="GUUAO App">'
@@ -61,7 +77,7 @@ const subtitle=id=>str(variant(id)?.nombre)
 const amountItems=()=>st.carrito.reduce((a,b)=>a+b.cantidad,0)
 const info=(id=st.sku,t=st.sede)=>engine.ver(id,t)
 const selectedMsg=(sku=st.sku,t=st.sede)=>client.avisos.some(m=>m.sku===sku&&m.tienda===t)
-const missed=()=>client.mensajes.filter(a=>!a.leido).length
+const missed=()=>[...client.mensajes,...client.avisosPago].filter(a=>!a.leido).length
 const waitingArrival=o=>o?.estado==='pagada'||o?.estado==='confirmada'
 const awaitingPayment=o=>o?.estado==='pendiente_pago'
 const isOpen=o=>waitingArrival(o)||awaitingPayment(o)||o?.estado==='lista'
@@ -78,17 +94,22 @@ const badge=n=>n?`<b class="numeric">${Math.min(99,n)}</b>`:''
 function reloadModel(){snap=engine.exportar();client=engine.cuenta(account)}
 function save(){
  reloadModel()
- try{localStorage.setItem(STORE_KEY,JSON.stringify({v:1,datos:snap,ui:st}))}catch{saving=false}
+ const raw=JSON.stringify({v:1,datos:snap,ui:st,...(trial?{account,view:view==='checkout'?'order':view}:{})})
+ if(raw===lastSaved)return
+ try{localStorage.setItem(keyFor(),raw);lastSaved=raw}catch{saving=false}
 }
 function load(){
+ trial=false;trialSource='';account='demo';lastSaved=''
  try{
-   const raw=JSON.parse(localStorage.getItem(STORE_KEY))
+   lastSaved=localStorage.getItem(STORE_KEY)||''
+   const raw=JSON.parse(lastSaved)
    if(raw?.v!==1||!Object.hasOwn(cases,raw.ui.case)||!Object.hasOwn(meta,raw.ui.sku))throw Error()
    st=raw.ui
    engine=crearMotor(addEdition(raw.datos))
+   engine.revisarVencimientos()
    reloadModel()
    if(!shop(st.sede)||!Object.keys(meta).every(s=>variant(s)))throw Error()
- }catch{st=blank();engine=crearMotor(base());reloadModel()}
+ }catch{st=blank();engine=crearMotor(base());reloadModel();lastSaved=''}
 }
 function notify(msg){
  const el=document.getElementById('toast')
@@ -104,6 +125,9 @@ function errMsg(e){
    cupo_comprometido:'Ya se asignó parte del lote. Conserva al menos las unidades recibidas y las reservas confirmadas.',
    fecha_invalida:'Revisa la fecha de llegada.',
    lote_invalido:'Verifica la fecha y el tamaño del lote.',
+   plazo_invalido:'Elige un plazo completo entre 1 minuto y 365 días.',
+   plazo_vencido:'Venció el plazo. La unidad se liberó y no se hizo ningún cobro.',
+   pago_no_pendiente:'Esta reserva no tiene saldo por pagar.',
    pago_rechazado:'Pago rechazado en la simulación. Tu cupo y tu saldo siguen igual.',
    reserva_agotada:'Los cupos se agotaron. Vuelve a consultar la ficha.',
    sin_disponibilidad:'La disponibilidad cambió. Vuelve a revisar el producto.',
@@ -119,7 +143,7 @@ function errMsg(e){
  })[e?.codigo]||'No se aplicó el cambio. Comprueba los datos e inténtalo de nuevo.'
 }
 function statusBar(){
- document.querySelector('#status').innerHTML=`<span>9:41</span><b></b><span>${i('Signal',15)}${i('Wifi',15)}${i('BatteryFull',19)}</span>`
+ document.querySelector('#status').innerHTML=`<span id="phone-time">${horaCaracas.format(engine.ahora()).slice(0,5)}</span><b></b><span>${i('Signal',15)}${i('Wifi',15)}${i('BatteryFull',19)}</span>`
 }
 function header(){
  return `<header class="app-head">
@@ -128,7 +152,7 @@ function header(){
    <div class="actions">
     ${button('orders',`${i('Package',22)}${badge(pendingOrders().length)}<span>Mis pedidos</span>`,'icon-btn order-btn','','Mis pedidos')}
     ${button('messages',`${i('Bell',21)}${badge(missed())}`,'icon-btn','','Mis avisos')}
-    ${button('account','<span>C</span>','avatar','','Mi cuenta')}
+    ${button('account',`<span>${demoNames[account][0]}</span>`,'avatar','','Mi cuenta')}
    </div>
  </div>
  </header>`
@@ -172,7 +196,7 @@ function sceneFor(sku){return ({A1:'reserva',A2:'reserva',C1:'tiendas',R1:'aviso
 function rowsForOrders(items=client.pedidos){
  return join([...items].reverse().map(o=>{
  const line=asList(o)[0],t=orderText(o)
- return button('order',`${photo(line.sku,'thumb')}<span class="flex1"><strong>${title(line.sku)}${asList(o).length>1?` +${asList(o).length-1}`:''}</strong><small>${store(o.tienda)} · ${str(o.id)}</small><span class="pill ${t[1]}">${t[0]}</span></span>${i('ChevronRight',18)}`,'order-line',o.id)
+ return button('order',`${photo(line.sku,'thumb')}<span class="flex1"><strong>${title(line.sku)}${asList(o).length>1?` +${asList(o).length-1}`:''}</strong><small>${store(o.tienda)} · ${str(o.id)}</small><span class="pill ${t[1]}">${t[0]}</span>${awaitingPayment(o)?`<small>Quedan ${countDown(o.venceEn)}</small>`:''}</span>${i('ChevronRight',18)}`,'order-line',o.id)
  }))
 }
 function shopHome(){
@@ -200,7 +224,7 @@ function stockDetail(v){
    return `<div class="stock-info neutral">${i('Clock3',22)}<div><strong>${reason}</strong><small>En ${current} este producto solo se ofrece por reserva.</small></div></div>`
  }
  if(v.accion==='reservar'&&(v.soloReserva||v.pagoAlLlegar)){
-   const pay=v.pagoAlLlegar?'Sin adelanto. Paga cuando llegue a GUUAO, antes del despacho.':'Pagas al reservar. Despachamos cuando llegue tu unidad.'
+   const pay=v.pagoAlLlegar?`Sin adelanto. Al asignarte la unidad te avisaremos en la app. Tendrás ${duration(v.oferta.plazoMinutos)} para pagar.`:'Pagas al reservar. Despachamos cuando llegue tu unidad.'
    return `<div class="stock-info ${v.soloReserva?'teal':'orange'}">${i('CalendarClock',22)}<div><strong>Reserva en ${current}</strong><small>${date(v.oferta.fecha)} · ${v.cupo} ${v.cupo===1?'cupo':'cupos'}</small><small>${pay}</small></div></div>`
  }
  const full=config.lote?.activo&&includesShop(config.lote.sedes,v.tienda)&&!v.cupo&&v.stock===0&&config.lote.fecha>=snap.hoy
@@ -301,13 +325,14 @@ function checkout(){
  const summary=arrived?'GUUAO ya recibió y apartó tu unidad. Al completar el pago se habilita el despacho.':
    b?`Llegada estimada a GUUAO el <strong>${date(pay.oferta.fecha)}</strong>. ${delayed?'Cuando llegue, podrás pagar desde Mis pedidos.':'Podrás seguir la asignación desde Mis pedidos.'}`:
    pay.entrega==='Retiro'?'Recoge tu compra al recibir la confirmación.':'Envío local incluido a tu dirección de ejemplo.'
- const policy=delayed?'Hoy confirmas un cupo sin adelanto. Pagarás cuando llegue la mercancía a GUUAO, antes del despacho. Puedes cancelar sin cargo mientras no hayas pagado.':
+ const policy=delayed?`Te avisaremos en tu cuenta al apartar tu unidad. Tendrás ${duration(pay.oferta.plazoMinutos)} desde ese aviso para pagar. Si el plazo vence sin pago, la unidad pasará a la siguiente reserva. Puedes cancelar sin cargo antes de pagar.`:
    b?'Puedes cancelar la reserva antes del despacho y recibir el reintegro completo simulado.':
    arrived?'Te cobraremos una sola vez. Si cancelas después del pago y antes del despacho, se reintegrará el importe simulado.':''
  const label=delayed?'Confirmar reserva':`${b||arrived?'Pagar reserva':'Pagar'} · ${money(total)}`
  return `${subhead(heading,arrived?'return-order':b?'product-back':'cart')}
  <div class="scroller padded">
  ${lineSummary(pay.lineas)}
+ ${arrived?paymentClock(client.pedidos.find(o=>o.id===pay.saldo)):''}
  <div class="block">
  <h3>${str(pay.entrega)} · ${store(pay.tienda)}</h3>
  <p>${summary}</p>
@@ -332,11 +357,30 @@ function orderText(o){
    pagada:['Reserva pagada','orange'],
    pendiente_pago:['Pendiente de pago','orange'],
    lista:[o.tipo==='reserva'?(o.pagoAlLlegar?'Reserva pagada':'Unidad asignada'):'Compra pagada','green'],
-   despachada:['Despachado','green'],cancelada:['Cancelado','neutral']
+   despachada:['Despachado','green'],cancelada:['Cancelado','neutral'],vencida:['Plazo vencido','neutral']
  })[o.estado]
 }
 function orders(){
  return `${subhead('Mis pedidos')}<div class="scroller padded">${client.pedidos.length?rowsForOrders():empty('Package','Aún no hay pedidos','Cuando compres o reserves un producto podrás seguirlo aquí.')}</div>`
+}
+function paymentClock(o,preview=false){
+ return awaitingPayment(o)?`<section class="pay-clock" aria-label="Plazo de pago">
+ <div class="split"><b>${i('Clock3',17)} ${preview?'Plazo de pago':'Tiempo restante'}</b>${preview?`<span class="digits">${duration(selectedMinutes())}</span>`:countDown(o.venceEn)}</div>
+ <p>Paga antes del <strong${preview?' id="preview-expiry"':''}>${when(o.venceEn)}</strong> (hora de Venezuela).</p>
+ <p>Sin pago, la unidad pasa a la siguiente reserva.</p></section>`:''
+}
+function paymentNotice(m,preview=false){
+ const due=awaitingPayment(m)
+ return `<article class="pay-notice ${due?'live':''}">
+ <div class="split notice-title"><span>${i('BellRing',17)} ${preview?'Vista previa del aviso':!m.leido?'Aviso nuevo':'Aviso de reserva'}</span><span>${preview?'Ejemplo':str(m.id)}</span></div>
+ <div class="notice-product">${photo(m.sku,'thumb')}<div>
+ <h3>${due?'¡Llegó tu reserva!':orderText(m)[0]}</h3>
+ <p>${title(m.sku)} · ${subtitle(m.sku)}</p>
+ <p>${store(m.tienda)} · <strong>${money(m.importe)}</strong></p></div></div>
+ ${due?`<p>GUUAO apartó una unidad para ti. Paga para que podamos despacharla.</p>
+ ${paymentClock(m,preview)}`:`<p>${m.estado==='vencida'?'Terminó tu plazo sin pago. La unidad quedó liberada.':m.estado==='cancelada'?'Esta reserva se canceló.':'El pago ya se confirmó.'}</p>`}
+ ${preview?button('trial-start',(draft.dirty?'Guardar y probar':'Probar con dos clientes')+' '+i('ArrowRight',16),'primary full'):button('read-payment',due?`Ver y pagar ${money(m.importe)}`:'Ver pedido',due?'primary full':'text-btn full',m.id)}
+ <small>${preview?'Si la unidad se asignara ahora':'Aviso del '+when(m.avisadoEn)+' · Venezuela'}</small></article>`
 }
 function orderPage(){
  const o=client.pedidos.find(x=>x.id===selectedOrder)
@@ -350,30 +394,35 @@ function orderPage(){
  const steps=o.pagoAlLlegar?['Reserva sin adelanto','Unidad asignada','Pago confirmado',end]:b?['Pago confirmado','Unidad asignada',end]:['Pago confirmado',end]
  const pos=o.estado==='despachada'?steps.length:assigned&&b?(o.pagoAlLlegar?3:2):due?2:1
  let current=despatched
- if(cancelled)current=unpaid?'Cancelaste tu reserva sin cargo.':'Cancelaste antes del despacho.'
- else if(due)current='Tu unidad llegó a GUUAO y está apartada. Paga el saldo para habilitar el despacho.'
+ const expired=o.estado==='vencida'
+ if(expired)current=`El plazo terminó el ${when(o.venceEn)} (Venezuela). Liberamos tu unidad sin hacer ningún cobro.`
+ else if(cancelled)current=unpaid?'Cancelaste tu reserva sin cargo.':'Cancelaste antes del despacho.'
+ else if(due)current='Tu unidad llegó a GUUAO. La apartamos para ti y te enviamos un aviso en la app.'
  else if(assigned)current=b?(pick?'El almacén apartó tu unidad. Falta enviarla a la tienda. Espera el aviso para retirarla.':'El almacén apartó tu unidad para enviarla a tu domicilio.'):(pick?'La compra está pagada. Falta completar el retiro en la tienda.':'Tu compra está lista para preparar.')
- else if(active)current=`Llegada estimada a GUUAO el <b>${date(o.prevista||o.promesa)}</b>.${unpaid?' Pagarás al llegar la unidad, antes del despacho.':''}${delayed?` Antes se esperaba para el ${date(o.promesa)}. Puedes esperar o cancelar.`:''}`
+ else if(active)current=`Llegada estimada a GUUAO el <b>${date(o.prevista||o.promesa)}</b>.${unpaid?` Te avisaremos al asignarte la unidad. Desde ese momento tendrás <b>${duration(o.plazoMinutos)}</b> para pagar.`:''}${delayed?` Antes se esperaba para el ${date(o.promesa)}. Puedes esperar o cancelar.`:''}`
  let action=button('home','Volver al catálogo','primary full')
  if(due)action=button('pay-later',`${i('WalletCards',19)} Pagar reserva · ${money(o.importe)}`,'primary full',o.id)
  else if(active)action=`<div class="demo-inline"><span>Demo</span>${assigned?button('dispatch',`${!b&&pick?'Simular retiro':'Simular despacho'} ${i('ArrowRight',16)}`,'',o.id):button('receive-order',`Simular llegada ${i('ArrowRight',16)}`,'',o.id)}</div>`
  return `${subhead(`Pedido ${str(o.id)}`,'orders')}<div class="scroller padded">
-  <div class="order-state ${status[1]}"><span>${i(cancelled?'Undo2':due?'WalletCards':active?'PackageCheck':'Truck',24)}</span><div><h2>${status[0]}</h2><p>${current}</p></div></div>
-  ${!cancelled?`<ol class="timeline">${steps.map((s,ix)=>`<li class="${ix<pos?'done':''}"><span>${ix<pos?i('Check',13):ix+1}</span>${s}</li>`).join('')}</ol>`:''}
+  <div class="order-state ${status[1]}"><span>${i(expired?'Clock3':cancelled?'Undo2':due?'BellRing':active?'PackageCheck':'Truck',24)}</span><div><h2>${status[0]}</h2><p>${current}</p>${due?button('messages','Ver aviso '+i('ChevronRight',14),'text-btn small'):''}</div></div>
+  ${paymentClock(o)}
+  ${!cancelled&&!expired?`<ol class="timeline">${steps.map((s,ix)=>`<li class="${ix<pos?'done':''}"><span>${ix<pos?i('Check',13):ix+1}</span>${s}</li>`).join('')}</ol>`:''}
   ${lineSummary(asList(o))}
   <div class="bill"><div class="split"><span>${str(st.medios[o.id]||'Retiro')}</span><b>${store(o.tienda)}</b></div>
   <div class="split"><span>${o.pagoAlLlegar?'Cobrado en la demo':'Pago simulado'}</span><b>${money(collected(o))}</b></div>
   ${unpaid&&active?`<div class="split"><span>Saldo pendiente</span><b>${money(o.importe)}</b></div>`:''}
   ${cancelled&&o.reintegro>0?`<div class="split green-ink"><span>Reintegro simulado</span><b>${money(o.reintegro)}</b></div>`:''}</div>
   ${active?button('cancel-order',`Cancelar ${b?'reserva':'compra'}`,'text-btn full',o.id):''}
+  ${due&&!trial?button('expire','Simular vencimiento','demo-link full',o.id):''}
   </div>
-  <div class="sticky-actions">${action}</div>`
+  <div class="sticky-actions">${trial&&(!active||waitingArrival(o)||assigned)?'':action}</div>`
 }
 function messages(){
  const paused=client.pausados||[]
  const watched=[...client.avisos,...paused]
  return `${subhead('Mis avisos')}<div class="scroller padded">
- ${!watched.length&&!client.mensajes.length?empty('Bell','Aún no tienes avisos','Toca «Avísame cuando vuelva» en un producto agotado para recibir una notificación en esta cuenta.'):`<p class="caption">Cada aviso se activa una vez. No reserva unidades.</p>`}
+ ${client.avisosPago.map(m=>paymentNotice(m)).join('')}
+ ${!watched.length&&!client.mensajes.length&&!client.avisosPago.length?empty('Bell','Aún no tienes avisos',trial?'Te avisaremos en esta cuenta cuando te asignemos una unidad.':'Al asignarte una reserva te avisaremos aquí. También puedes activar «Avísame cuando vuelva» en un producto agotado.',trial?'orders':'home',trial?'Ver mi pedido':'Ver catálogo'):watched.length||client.mensajes.length?`<p class="caption">Los avisos de reposición se activan una vez y no reservan unidades.</p>`:''}
  ${client.mensajes.length?`<h3 class="group-heading">Notificaciones</h3>${join([...client.mensajes].reverse().map(m=>button('read',`${photo(m.sku,'thumb')}<span class="flex1"><b>${!m.leido?'<span class="active-dot"></span> ':''}Volvió a ${store(m.tienda)}</b><small>${title(m.sku)} · ${subtitle(m.sku)}</small><small>${date(m.fecha)} · ${hasStock(m.sku,m.tienda)?'Ver disponibilidad':'Ya no está disponible'}</small></span>${i('ChevronRight',18)}`,'order-line',m.id)))}`:''}
  ${watched.length?`<h3 class="group-heading">Sigues esperando</h3>${watched.map(m=>`<div class="notice-item"><div class="unit-line">${photo(m.sku,'thumb')}<span class="flex1"><b>${title(m.sku)}</b><small>${subtitle(m.sku)} · ${store(m.tienda)}</small>${m.motivo==='solo_reserva'?'<small>La tienda solo admite reservas.</small>':''}</span><span class="pill ${paused.includes(m)?'neutral':'green'}">${paused.includes(m)?'En pausa':'Activo'}</span></div><div class="split">${button('unsubscribe','Cancelar aviso','text-btn small',`${m.sku}@${m.tienda}`)}${!paused.includes(m)?button('simulate-alert','Simular reposición','demo-link',`${m.sku}@${m.tienda}`):''}</div></div>`).join('')}`:''}</div>`
 }
@@ -428,7 +477,8 @@ function guideHint(){
  return `<div class="hint"><div><b>${heading}</b><p>${txt}</p></div>${action?button(action,`${label} ${i('ArrowRight',15)}`,'hint-btn',val):''}</div>`
 }
 function scenePanel(){
- return `<div class="scenarios">${Object.entries(cases).map(([k,v])=>button('scene',`<span class="scenario-icon">${i(v.icon,23)}</span><span class="flex1"><b>${v.title}</b><small>${v.line}</small></span><span class="scenario-state">${k===st.case?i('Check',15):i('ChevronRight',17)}</span>`,'scenario '+k,k,'',ariaOn(st.case===k))).join('')}</div>${guideHint()}`
+ return `<div class="scenarios">${Object.entries(cases).map(([k,v])=>button('scene',`<span class="scenario-icon">${i(v.icon,23)}</span><span class="flex1"><b>${v.title}</b><small>${v.line}</small></span><span class="scenario-state">${k===st.case?i('Check',15):i('ChevronRight',17)}</span>`,'scenario '+k,k,'',ariaOn(st.case===k))).join('')}</div>
+ ${button('deadline',`${i('Clock3',18)} <span>Configurar plazo de pago</span> ${i('ChevronRight',17)}`,'link-deadline',variant(st.sku)?.lote?.pagoAlLlegar?st.sku:'R2')}${guideHint()}`
 }
 const includesShop=(rule,id)=>rule==='todas'||(rule?.region?shop(id)?.region===rule.region:rule?.tiendas?.includes(id))
 function beginDraft(single=false){
@@ -437,6 +487,77 @@ function beginDraft(single=false){
  draft={sku:st.sku,mode,single,manual:scope?.tiendas?.slice()||['N','S'],active:!!l?.activo,only:!!l?.soloReserva,later:!!l?.pagoAlLlegar,alerts:v.avisos,
    authorized:l?snap.tiendas.filter(t=>includesShop(l.sedes,t.id)).map(t=>t.id):[st.sede],
    qty:l?.unidades||4,date:l?.fecha||plusDays(snap.hoy,9),dirty:false}
+ setPeriod(l?.plazoMinutos??PLAZO_INICIAL)
+}
+function setPeriod(minutes) {
+ draft.unit=minutes%1440===0&&minutes>1440?1440:minutes%60===0?60:1
+ draft.length=String(minutes/draft.unit)
+}
+function selectedMinutes(){
+ return /^\d+$/.test(draft.length)?Number(draft.length)*draft.unit:0
+}
+const enabledShops=()=>snap.tiendas.filter(t=>visibleForDraft(t)&&draft.authorized.includes(t.id))
+function paymentFields(){
+ const minutes=selectedMinutes()
+ return `<section class="deadline-fields" aria-label="Tiempo para pagar">
+ <div class="period-row"><label for="period">Plazo para pagar</label>
+ <div class="duration-group">
+ <input type="number" step="1" min="1" max="${525600/draft.unit}" id="period" inputmode="numeric" value="${str(draft.length)}" aria-describedby="period-summary">
+ <select id="unit" aria-label="Unidad de tiempo">${[[1,'Minutos'],[60,'Horas'],[1440,'Días']].map(([a,b])=>`<option value="${a}"${a===draft.unit?' selected':''}>${b}</option>`).join('')}</select>
+ </div></div>
+ <div class="quick-periods" role="group" aria-label="Plazos frecuentes">${[[15,'15 min'],[60,'1 hora'],[360,'6 horas'],[1440,'24 horas']].map(([n,name])=>button('preset',name,'',n,'',ariaOn(minutes===n))).join('')}</div>
+ <p id="period-summary" aria-live="polite">${periodSummary()}</p>
+ </section>`
+}
+function periodSummary(){
+ const n=selectedMinutes()
+ if(!plazoValido(n))return '<strong class="invalid">Indica un plazo entero entre 1 minuto y 365 días.</strong>'
+ return `${duration(n)} desde el aviso de asignación. Solo cambia las reservas nuevas.`
+}
+function updatePeriod(){
+ const n=selectedMinutes()
+ draft.dirty=true
+ document.querySelector('#period-summary').innerHTML=periodSummary()
+ document.querySelector('#period').setAttribute('aria-invalid',String(!plazoValido(n)))
+ document.querySelector('#period').max=String(525600/draft.unit)
+ panel.querySelectorAll('[data-action=preset]').forEach(b=>b.setAttribute('aria-pressed',String(n===Number(b.dataset.value))))
+ if(tab==='plazo'){
+  const preview=app.querySelector('#preview-notice')
+  if(preview)preview.innerHTML=previewMarkup()
+  const test=panel.querySelector('[data-action=trial-start]')
+  if(test){test.disabled=!plazoValido(n);test.innerHTML='Guardar y probar con dos clientes '+i('ArrowRight',16)}
+ }
+}
+function previewMarkup(){
+ const shops=enabledShops(), n=selectedMinutes()
+ if(!draft.active||!draft.later||!shops.length)return empty('CalendarCheck','Sin pago diferido','Activa las reservas y el pago al llegar para ver el aviso al cliente.','full-config','Ver todas las reglas')
+ if(!plazoValido(n))return empty('Clock3','Revisa el plazo','Elige un número entero entre 1 minuto y 365 días.','','')
+ const tienda=shops.find(t=>t.id===st.sede)?.id||shops[0].id
+ const avisadoEn=engine.ahora()
+ return paymentNotice({sku:st.sku,tienda,importe:info(st.sku,tienda).precio??variant(st.sku).precio,estado:'pendiente_pago',avisadoEn,venceEn:avisadoEn+n*60000},true)
+}
+function previewPage(){
+ return `${subhead('Mis avisos','close-demo')}<div class="scroller padded"><div id="preview-notice">${previewMarkup()}</div>
+ <p class="caption preview-help">Así verá el cliente la hora límite en su cuenta. Al abrir el aviso podrá pagar desde su pedido.</p></div>`
+}
+function deadlinePanel(){
+ if(!draft||draft.sku!==st.sku)beginDraft()
+ const active=draft.active, allow=enabledShops()
+ return `<section class="deadline-editor">
+ ${selectProduct()}
+ ${active?`<div class="deadline-where">${i('Store',15)}<span>${allow.length===snap.tiendas.length?`Las ${allow.length} tiendas del ejemplo`:allow.map(t=>str(t.nombre)).join(', ')||'Sin tiendas habilitadas'}</span>${button('full-config','Editar tiendas','text-btn small')}</div>
+ ${toggle('later','Pago al llegar',draft.later?'El cliente reserva sin adelanto.':'El cliente paga al confirmar la reserva.',draft.later)}
+ ${draft.later?`${paymentFields()}
+ <div class="policy-steps">
+ <div>${i('BellRing',19)}<span><b>Aviso en la app</b><small>El plazo empieza al asignar la unidad y avisar al cliente.</small></span></div>
+ <div>${i('ArrowRight',19)}<span><b>Si no paga a tiempo</b><small>La unidad pasa al siguiente cliente, que recibe su aviso y el plazo completo. Si nadie espera, vuelve al inventario.</small></span></div>
+ </div>`:''}
+ <div class="deadline-actions">
+ ${button('save',i('Check',17)+' Guardar cambios','dark full')}
+ ${draft.later?button('trial-start',(draft.dirty?'Guardar y probar con dos clientes':'Probar con dos clientes')+' '+i('ArrowRight',16),'outline full','','',disabled(!plazoValido(selectedMinutes()))):''}
+ </div>`:`<p class="caption">Esta variante no admite reservas. Actívalas y elige las tiendas para definir un plazo.</p>`}
+ ${button('full-config','Ver todas las reglas de la reserva '+i('ChevronRight',15),'text-btn full')}
+ </section>`
 }
 function draftScope(){return draft.mode==='todas'?'todas':draft.mode==='margarita'?{region:'Margarita'}:{tiendas:draft.manual}}
 function visibleForDraft(t){
@@ -473,6 +594,7 @@ function configPanel(){
  ${toggle('active','Permitir reservas',draft.active?'Aplica a esta variante en las tiendas elegidas.':v.lote?.activo?'Al guardar, vuelve la venta normal según el inventario.':'Activa cupos, tiendas y condiciones de pago.',draft.active)}
  ${draft.active?`<div class="reserve-edit">
  <div class="reserve-prefs">${toggle('only','Solo reserva','Bloquea la compra directa incluso con existencias.',draft.only)}${toggle('later','Pago al llegar','Cobrar al llegar a GUUAO, antes del despacho.',draft.later)}</div>
+ ${draft.later?`${paymentFields()}<p class="release-info">Sin pago, la unidad pasa a la siguiente reserva y comienza un plazo nuevo.</p>${button('deadline-expanded','Ver aviso y probar dos turnos '+i('ChevronRight',14),'text-btn small')}`:''}
  <div class="fields"><label>Cupo del lote<input type="number" min="1" max="9999" step="1" inputmode="numeric" id="quota" value="${str(draft.qty)}"></label>
  <label>Llegada estimada<input type="date" id="arrival" min="${str(snap.hoy)}" value="${str(draft.date)}"></label></div>
  <b class="mini-title">Tiendas que aceptan la reserva</b>${shopChecks('authorized')}
@@ -482,24 +604,36 @@ function configPanel(){
  <div class="config-save">${button('save',`${i('Check',17)} Guardar cambios`,'dark full')}${mobile.matches?button('close-demo','Volver a la tienda','text-btn full'):''}</div>
  </div>`
 }
-function commitDraft(){
+function commitDraft(tryNow=false){
  const scope=draftScope(), v=variant(st.sku),allowed=snap.tiendas.filter(t=>visibleForDraft(t)&&draft.authorized.includes(t.id))
  if(draft.active){
+   if(draft.later&&!plazoValido(selectedMinutes())){document.querySelector('#period')?.focus();notify(errMsg({codigo:'plazo_invalido'}));return}
    if(!allowed.length){notify('Selecciona una tienda visible para reservar o desactiva las reservas.');return}
    if(!Number.isSafeInteger(Number(draft.qty))||draft.qty<1||draft.qty>9999){notify('Elige un cupo de 1 a 9.999 unidades.');return}
    if(!draft.date||draft.date<snap.hoy){notify('Elige una fecha de llegada válida.');return}
  }
  const patch={avisos:draft.alerts}
  if(draft.single)patch.alcance=scope
- if(draft.active)patch.lote={id:v.lote?.id||`LT-${v.sku}`,fecha:draft.date,unidades:Number(draft.qty),activo:true,soloReserva:draft.only,pagoAlLlegar:draft.later,sedes:{tiendas:allowed.map(t=>t.id)}}
+ if(draft.active)patch.lote={id:v.lote?.id||`LT-${v.sku}`,fecha:draft.date,unidades:Number(draft.qty),activo:true,soloReserva:draft.only,pagoAlLlegar:draft.later,plazoMinutos:draft.later?selectedMinutes():v.lote?.plazoMinutos??PLAZO_INICIAL,sedes:{tiendas:allowed.map(t=>t.id)}}
  else if(v.lote)patch.lote={activo:false,soloReserva:false,pagoAlLlegar:false}
  const next=crearMotor(engine.exportar())
- if(!draft.single)next.publicar(v.producto,scope)
- next.configurar(v.sku,patch)
+ if(tab==='plazo'&&draft.onlyPeriod){
+  next.configurar(v.sku,{lote:{pagoAlLlegar:draft.later,plazoMinutos:patch.lote.plazoMinutos}})
+ }else{
+  if(!draft.single)next.publicar(v.producto,scope)
+  next.configurar(v.sku,patch)
+ }
  engine=next
  const single=draft.single
  save()
  beginDraft(single)
+ if(tryNow){startTrial(st.sku,true);return}
+ if(tab==='plazo'){
+   draft.onlyPeriod=true
+   view='preview';menuOpen=mobile.matches;paneHash();render()
+   notify(draft.later?`Guardado · ${duration(selectedMinutes())} para las nuevas reservas.`:'Guardado · Cobro al confirmar las nuevas reservas.')
+   return
+ }
  view='product';menuOpen=false;paneHash();render({start:true})
  notify(info().visible?'Cambios guardados en la demo.':`Guardado. Ya no se ve en ${shop(st.sede).nombre}.`)
 }
@@ -524,14 +658,157 @@ function inventoryPanel(){
  ${orders.length?`<div class="section-mini orders"><h3>Pedidos por atender</h3><small>${orders.length}</small></div>${orders.map(o=>`<div class="shipment"><span>${str(o.id)} · ${store(o.tienda)}<small>${waitingArrival(o)?`En espera · ${date(o.prevista)}`:awaitingPayment(o)?'Pendiente de pago':'Listo para despacho'}</small></span>${o.estado==='lista'?button('dispatch','Despachar','mini-dark',o.id):awaitingPayment(o)?button('order','Ver pedido','mini-dark',o.id):button('delay','Simular atraso','demo-link',o.id)}</div>`).join('')}`:''}
  </div>`
 }
+// Ejercicio separado. Mismo motor y plazo de la variante, dos cuentas y una sola entrada.
+const orderOf=who=>engine.cuenta(who).pedidos[0]
+const trialRows=()=>Object.keys(demoNames).map(orderOf)
+function trialMessage(){
+ const [a,b]=trialRows(), rows=[a,b]
+ const current=rows.find(awaitingPayment), paid=rows.find(p=>['lista','despachada'].includes(p.estado))
+ if(paid)return [`${demoNames[paid.cuenta]} pagó a tiempo`,paid.estado==='lista'?'La unidad está asignada y se puede despachar. El plazo ya no puede liberarla.':'Se despachó la unidad pagada. No hay otro cobro pendiente.']
+ if(current){
+  if(current.cuenta==='segunda')return ['La unidad pasó a Diego',`${a.estado==='vencida'?'Venció el plazo de Camila.':'Camila canceló sin pagar.'} Diego recibió su propio aviso. Tiene ${duration(current.plazoMinutos)} para pagar.`]
+  return ['Camila recibió el aviso',`Tiene ${duration(current.plazoMinutos)} para pagar. ${waitingArrival(b)?'Si vence el plazo, la unidad pasará a Diego.':'Diego ya no está en espera.'}`]
+ }
+ if(!rows.some(waitingArrival))return ['Sin clientes en espera',variant(st.sku).recibidas?'La unidad volvió al inventario. Se mantienen las reglas de venta de la tienda.':'Se cancelaron las reservas sin cobros.']
+ return ['Dos reservas y una unidad',`${a.estado==='cancelada'?'Diego es el siguiente.':'Camila reservó primero.'} Al recibir la unidad, solo se avisará a quien le corresponda el turno.`]
+}
+function trialSwitch(){
+ return `<div class="people" role="group" aria-label="Ver la cuenta de ejemplo">${trialRows().map((p,k)=>{
+  const name=demoNames[p.cuenta], label=({confirmada:'En espera',pendiente_pago:'Por pagar',lista:'Pagó',vencida:'Plazo vencido',cancelada:'Canceló',despachada:'Despachado'})[p.estado]
+  return button('switch-person',`<span class="person">${name[0]}</span><span><b>${name}</b><small>${label}</small></span>${awaitingPayment(p)?i('BellRing',16):''}`,'person-btn',p.cuenta,`Ver a ${name} · ${label}`,ariaOn(account===p.cuenta))
+ }).join('')}</div>`
+}
+function trialNext(){
+ const rows=trialRows(),due=rows.find(awaitingPayment), waiting=rows.find(waitingArrival),paid=rows.find(p=>p.estado==='lista')
+ if(due)return button('trial-expire',i('Clock3',17)+` Simular vencimiento de ${demoNames[due.cuenta]}`,'dark full',due.id)
+ if(paid)return button('trial-ship',i('Truck',17)+' Simular despacho','dark full',paid.cuenta)
+ if(!variant(st.sku).recibidas&&waiting)return button('trial-receive',i('PackagePlus',18)+' Simular llegada de 1 unidad','dark full')
+ return button('trial-repeat',i('RotateCcw',17)+' Repetir prueba','dark full')
+}
+function trialPanel(){
+ const [heading,txt]=trialMessage()
+ const v=variant(st.sku)
+ return `<div class="panel-body test-panel">
+ <div class="brand-row">${logo()}<span class="demo-tag">Demo</span>${button('trial-repeat',i('RotateCcw',15)+' Reiniciar','reset')}${iconBtn('close-demo','X','Cerrar demo','','mobile-only')}</div>
+ <h1>Turnos de pago<span>.</span></h1>
+ <div class="trial-product">${photo(st.sku,'thumb')}<span><b>${title(st.sku)} · ${subtitle(st.sku)}</b><small>${store(st.sede)} · ${money(info().precio)} por unidad</small></span></div>
+ <div class="window-link"><span>${i('Clock3',17)} ${duration(v.lote.plazoMinutos)} por cliente</span>${button('trial-config','Editar plazo','text-btn small')}</div>
+ <p class="trial-instruction">Selecciona una cuenta para ver su pedido y sus avisos.</p>
+ ${trialSwitch()}
+ <div class="trial-note" aria-live="polite"><b>${heading}</b><p>${txt}</p></div>
+ <div class="trial-controls">${trialNext()}
+ ${!mobile.matches&&variant(st.sku).recibidas?button('trial-repeat','Empezar de nuevo','text-btn full'):''}</div>
+ ${button('trial-leave',i('ArrowLeft',15)+' Volver a la tienda','text-btn full')}
+ <div class="footnote">${i('Info',14)}<span>Datos y pagos simulados. Esta prueba usa dos reservas sin adelanto y un reloj independiente. Conserva tus pedidos y tu carrito de la tienda.</span></div></div>`
+}
+function trialMobile(){
+ const [heading]=trialMessage()
+ return `<div class="trial-mobile"><div class="trial-head"><span>${heading}</span>${button('trial-config','Editar plazo','text-btn small')}</div>${trialSwitch()}${trialNext()}</div>`
+}
+function trialTabs(){
+ return `<nav class="tabs trial-tabs" aria-label="Prueba de pago">${[['trial-order','Package','Mi pedido'],['messages','Bell','Avisos'],['trial-config','SlidersHorizontal','Configurar'],['trial-repeat','RotateCcw','Repetir']].map(([a,ic,label])=>button(a,`${i(ic,20)}<span>${label}</span>`,'', '',label,(a==='trial-order'&&['order','orders'].includes(view))||view===a?'aria-current="page"':'')).join('')}</nav>`
+}
+function startTrial(sku='R2',restart=false){
+ if(trial)load()
+ const ref=variant(sku), l=ref.lote
+ const allowed=snap.tiendas.filter(t=>l&&includesShop(l.sedes,t.id)&&info(sku,t.id).visible)
+ if(!l?.activo||!l.pagoAlLlegar||!allowed.length){
+  openDeadline(sku)
+  notify('Activa las reservas y el pago al llegar en una tienda para probar los turnos.')
+  return
+ }
+ const t=allowed.find(t=>t.id===st.sede)??allowed[0]??shop(st.sede)
+ const minutes=l?.plazoMinutos??PLAZO_INICIAL
+ const terms=JSON.stringify([sku,minutes,t.id,l?.fecha,l?.soloReserva,ref.precios[t.id]??ref.precio])
+ const fresh={hoy:snap.hoy,tiendas:snap.tiendas,productos:[{...product(sku),alcance:'todas'}],variantes:[{...ref,alcance:'todas',stock:{[t.id]:0},recibidas:0,
+  lote:{id:'PRUEBA',unidades:2,activo:true,sedes:{tiendas:[t.id]},fecha:l?.fecha>=snap.hoy?l.fecha:plusDays(snap.hoy,7),
+  soloReserva:l?.soloReserva??true,pagoAlLlegar:true,plazoMinutos:minutes}}]}
+ trial=true;trialSource=sku;account='demo';lastSaved=''
+ view='order';selectedOrder='';draft=null;tab='turnos';modal='';basketPay=null;menuOpen=false;enableError=false
+ let stored
+ if(!restart){
+  try{
+   const saved=JSON.parse(localStorage.getItem(keyFor()))
+   if(saved?.v===1&&saved.ui.terms===terms&&Object.hasOwn(demoNames,saved.account)){
+    const check=crearMotor(saved.datos)
+    if(['demo','segunda'].every(w=>check.cuenta(w).pedidos.length===1)){
+     stored=saved;engine=check
+    }
+   }
+  }catch{}
+ }
+ if(stored){
+  st=stored.ui;account=stored.account;view=['messages','orders','order'].includes(stored.view)?stored.view:'order'
+  const ev=engine.revisarVencimientos()
+  if(ev.length){
+   const current=trialRows().find(awaitingPayment)
+   if(current)account=current.cuenta
+   view=current?'messages':'order'
+  }
+ }else{
+  st={...blank(),sku,sede:t.id,case:sceneFor(sku),terms}
+  engine=crearMotor(fresh)
+  for(const id of Object.keys(demoNames)){
+   const p=engine.reservar({id:code('P'),cuenta:id,oferta:engine.ver(sku,t.id).oferta})
+   st.medios[p.id]='Retiro'
+  }
+ }
+ selectedOrder=orderOf(account).id
+ show(view,{panelStart:true})
+}
+function leaveTrial(config=false){
+ const sku=trialSource
+ load()
+ modal='';basketPay=null;selectedOrder='';menuOpen=false;draft=null;enableError=false
+ if(config){openDeadline(sku);return}
+ tab='recorridos';show('product',{panelStart:true})
+}
+function switchPerson(who,dest=''){
+ if(!trial||!Object.hasOwn(demoNames,who))return
+ account=who
+ const o=orderOf(who)
+ selectedOrder=o.id;basketPay=null;enableError=false
+ show(dest||(awaitingPayment(o)?'messages':'order'),{panelStart:true})
+}
+function trialAction(a,val){
+ if(a==='trial-config')return leaveTrial(true)
+ if(a==='trial-leave'||a==='home')return leaveTrial()
+ if(a==='trial-repeat')return startTrial(trialSource,true)
+ if(a==='switch-person')return switchPerson(val)
+ if(a==='trial-order'||a==='account')return switchPerson(account,'order')
+ if(a==='demo'){menuOpen=true;side();panel.scrollTop=0;panel.focus({preventScroll:true});return}
+ if(a==='trial-receive'){
+  if(variant(st.sku).recibidas)return
+  const res=receive()
+  const p=trialRows().find(p=>p.id===res.entry.asignadas[0])
+  if(p)switchPerson(p.cuenta,'messages')
+  return
+ }
+ if(a==='trial-expire'){
+  const due=trialRows().find(o=>o.id===val&&awaitingPayment(o))
+  if(due)handleExpired(engine.avanzarAlVencimiento(due))
+  return
+ }
+ if(a==='trial-ship'){
+  const o=orderOf(val)
+  engine.despachar(o)
+  return switchPerson(val,'order')
+ }
+}
+function openDeadline(sku,keep=false){
+ if(!keep||st.sku!==sku){updateSku(sku);beginDraft();draft.onlyPeriod=true}
+ tab='plazo';menuOpen=mobile.matches;view='preview';modal='';basketPay=null
+ save();paneHash();render({start:true,panelStart:true})
+}
 function side(){
  const scroll=panel.scrollTop
  panel.dataset.tab=tab
- panel.innerHTML=`<div class="panel-body">
+ const editing=tab==='plazo'
+ panel.innerHTML=trial?trialPanel():`<div class="panel-body">
  <div class="brand-row">${logo()}<span class="demo-tag">Demo</span>${button('reset',`${i('RotateCcw',16)} Reiniciar`,'reset')}${iconBtn('close-demo','X','Cerrar demo','','mobile-only')}</div>
- <h1>Disponibilidad<br class="large-break"> por tienda<span>.</span></h1>
- <nav class="switch-nav" aria-label="Demo">${[['recorridos','Recorridos','CirclePlay'],['configurar','Configurar','SlidersHorizontal'],['inventario','Inventario','Boxes']].map(([k,v,ic])=>button('tab',`${i(ic,17)} ${v}`,'',k,'',tab===k?'aria-current="page"':'')).join('')}</nav>
- <div class="panel-content">${tab==='recorridos'?scenePanel():tab==='configurar'?configPanel():inventoryPanel()}</div>
+ <h1>${editing?'Plazo de pago':'Disponibilidad<br class="large-break"> por tienda'}<span>.</span></h1>
+ <nav class="switch-nav" aria-label="Demo">${[['recorridos','Recorridos','CirclePlay'],['configurar','Configurar','SlidersHorizontal'],['inventario','Inventario','Boxes']].map(([k,v,ic])=>button('tab',`${i(ic,17)} ${v}`,'',k,'',tab===k||editing&&k==='configurar'?'aria-current="page"':'')).join('')}</nav>
+ <div class="panel-content">${editing?deadlinePanel():tab==='recorridos'?scenePanel():tab==='configurar'?configPanel():inventoryPanel()}</div>
  <div class="footnote">${i('Info',14)}<span>Datos y pagos simulados. ${saving?'Los cambios se guardan en este navegador.':'Sin guardado local en esta sesión.'}</span></div>
  </div>`
  panel.scrollTop=scroll
@@ -550,17 +827,20 @@ function overlay(){
   alert:['BellRing','Aviso activado',`Recibirás un aviso en tu cuenta cuando vuelva ${title(st.sku)} en ${subtitle(st.sku)} a ${store(st.sede)}. El aviso no aparta una unidad.`,'messages','Ver mis avisos'],
   add:['ShoppingCart','Producto agregado',`${title(st.sku)} · ${store(st.sede)}. Tu carrito contiene ${nUnits(amountItems())}.`,'cart','Ver carrito']
  }
+ table.expire=['Clock3','¿Avanzar el reloj de la demo?','El reloj avanzará hasta el límite de este pedido. Vencerán también las demás reservas cuyo plazo termine antes o a la misma hora. Los pagos confirmados se conservan.','expire-ok','Simular vencimiento']
  const [ic,h,p,a,label]=table[modal]
  sheets.innerHTML=`<div class="shade"><div class="sheet" role="dialog" aria-labelledby="sheet-title" aria-modal="true"><span class="icon-spot">${i(ic,26)}</span>
  <h2 id="sheet-title">${h}</h2><p>${p}</p>
- ${button(a,label,'primary full')}${button('dismiss',modal==='cancel'?'Conservar el pedido':modal==='reset'?'Volver':'Seguir viendo el producto','text-btn full')}</div></div>`
+ ${button(a,label,'primary full')}${button('dismiss',modal==='cancel'?'Conservar el pedido':modal==='reset'||modal==='expire'?'Volver':'Seguir viendo el producto','text-btn full')}</div></div>`
 }
 function render(opts={}){
  const y=opts.start?0:app.querySelector('.scroller')?.scrollTop||0
  const x=opts.panelStart?0:panel.scrollTop
- const views={product:detail,home:shopHome,stores,change:changeReview,orders,order:orderPage,account:profile,messages,cart,checkout}
+ const views={product:detail,home:shopHome,stores,change:changeReview,orders,order:orderPage,account:profile,messages,cart,checkout,preview:previewPage}
  const content=views[view]()
- app.innerHTML=`${header()}${content}${['checkout','change'].includes(view)?'':tabs()}`
+ app.classList.toggle('trial',trial)
+ statusBar()
+ app.innerHTML=`${header()}${trial&&view!=='checkout'?trialMobile():''}${content}${['checkout','change'].includes(view)?'':trial?trialTabs():tabs()}`
  app.dataset.view=view
  app.querySelector('.scroller')?.scrollTo(0,y)
  side()
@@ -577,6 +857,7 @@ function render(opts={}){
 }
 function show(v,opts={}){
  modal='';view=v;menuOpen=false
+ if(tab==='plazo'&&view!=='preview'){tab='recorridos';draft=null}
  if(v==='home'&&!opts.keep){search='';filter=''}
  save();paneHash();render({start:true,panelStart:!!opts.panelStart})
 }
@@ -585,7 +866,7 @@ function ask(value,id=''){
  render()
 }
 function paneHash(){
- const target=mobile.matches&&!menuOpen?st.case:tab==='recorridos'?st.case:tab
+ const target=trial?hashFor('turnos',trialSource):tab==='plazo'?hashFor('plazo'):mobile.matches&&!menuOpen?st.case:tab==='recorridos'?st.case:tab
  if(location.hash!=='#'+target)history.replaceState(null,'','#'+target)
 }
 function scene(key,fromHash=false){
@@ -595,15 +876,26 @@ function scene(key,fromHash=false){
 }
 function changeTab(value){
  const changed=tab!==value
+ const preview=view==='preview'
+ if(preview)view='product'
  tab=value
  if(mobile.matches)menuOpen=true
  if(value==='configurar'&&(!draft||draft.sku!==st.sku))beginDraft()
+ if(value==='configurar')draft.onlyPeriod=false
  if(value==='inventario'&&changed){intake=st.sede;amount=1}
- paneHash();side();panel.scrollTop=0
+ paneHash();if(preview)render({start:true});else side();panel.scrollTop=0
  if(mobile.matches)panel.focus({preventScroll:true})
 }
 function goHash(){
  const key=location.hash.substring(1)
+ if(trial)load()
+ const route=key.match(/^(plazo|turnos)(?:-([A-Z]\d))?$/)
+ if(route&&Object.hasOwn(meta,route[2]||'R2')){
+   if(route[1]==='turnos')startTrial(route[2]||'R2')
+   else openDeadline(route[2]||'R2')
+   return
+ }
+ modal='';menuOpen=false;draft=null;tab='recorridos'
  if(Object.hasOwn(cases,key)){scene(key,true);return}
  view='product'
  if(key==='configurar'||key==='inventario'){tab=key;menuOpen=mobile.matches}
@@ -616,6 +908,7 @@ function updateSku(sku){
  intake=st.sede;amount=1;draft=null
 }
 function back(){
+ if(trial&&view!=='checkout'){switchPerson(account,'order');return}
  if(view==='change'){
   if(previous==='stores'){view='stores';previous=productReturn;show('stores');return}
   show(previous||'product');return
@@ -678,7 +971,9 @@ function receive(id=st.sku,t=st.sede,n=1){
  const entry=engine.recibir({id:code('E'),sku:id,tienda:t,unidades:n,lote:remaining(v)>0?v.lote.id:undefined})
  reloadModel()
  const count=client.mensajes.length-before
- const detail=`${entry.asignadas.length===1?'1 unidad asignada':entry.asignadas.length+' unidades asignadas'} · ${entry.libres} ${info(id,t).soloReserva?(entry.libres===1?'sobrante':'sobrantes'):(entry.libres===1?'libre':'libres')} en ${shop(t).nombre} · ${count} ${count===1?'aviso':'avisos'}`
+ const due=entry.asignadas.filter(id=>client.avisosPago.some(p=>p.id===id)).length
+ const notices=due?`${due} ${due===1?'aviso':'avisos'} de pago${count?' y '+count+' de reposición':''}`:`${count} ${count===1?'aviso':'avisos'}`
+ const detail=`${entry.asignadas.length===1?'1 unidad asignada':entry.asignadas.length+' unidades asignadas'} · ${entry.libres} ${info(id,t).soloReserva?(entry.libres===1?'sobrante':'sobrantes'):(entry.libres===1?'libre':'libres')} en ${shop(t).nombre} · ${notices}`
  st.last={sku:id,detail}
  amount=1
  save();return {entry,detail,count}
@@ -706,10 +1001,41 @@ function completeDispatch(id){
 }
 function action(a,val){
  removeToast()
+ if(trial&&(a.startsWith('trial-')||['switch-person','account','demo','home'].includes(a)))return trialAction(a,val)
+ if(a==='deadline'){openDeadline(val);return}
+ if(a==='deadline-expanded'){openDeadline(st.sku,true);return}
+ if(a==='full-config'){changeTab('configurar');return}
+ if(a==='preset'){
+  setPeriod(Number(val))
+  document.querySelector('#period').value=draft.length
+  document.querySelector('#unit').value=String(draft.unit)
+  updatePeriod();return
+ }
+ if(a==='trial-start'){
+  if(tab==='plazo'&&draft?.dirty)commitDraft(true)
+  else startTrial(st.sku,true)
+  return
+ }
+ if(a==='expire'){ask('expire',val);return}
+ if(a==='expire-ok'){
+  const events=engine.avanzarAlVencimiento({id:target,cuenta:account})
+  modal='';handleExpired(events);return
+ }
+ if(a==='read-payment'){
+  const p=engine.abrirAvisoPago({id:val,cuenta:account})
+  selectedOrder=p.id
+  save()
+  if(awaitingPayment(p))openBalance(p.id)
+  else{updateSku(p.sku);show('order')}
+  return
+ }
  if(a==='scene'){scene(val);return}
  if(a==='tab'){changeTab(val);return}
  if(a==='demo'){changeTab(mobile.matches?'recorridos':'configurar');return}
- if(a==='close-demo'){menuOpen=false;paneHash();render();app.querySelector('[data-action=demo]')?.focus({preventScroll:true});return}
+ if(a==='close-demo'){
+  if(tab==='plazo'){show('product',{panelStart:true});return}
+  menuOpen=false;paneHash();render();app.querySelector('[data-action=demo]')?.focus({preventScroll:true});return
+ }
  if(a==='reset'){ask('reset');return}
  if(a==='reset-ok'){
   const key=st.case
@@ -756,6 +1082,10 @@ function action(a,val){
  if(a==='cancel-order'){ask('cancel',val);return}
  if(a==='cancel-ok'){
   engine.cancelar({id:target,cuenta:account})
+  if(trial){
+   const current=trialRows().find(awaitingPayment)
+   if(current){switchPerson(current.cuenta,'messages');return}
+  }
   selectedOrder=target;show('order');return
  }
  if(a==='subscribe'){engine.avisar({cuenta:account,sku:st.sku,tienda:st.sede});save();ask('alert');return}
@@ -785,7 +1115,7 @@ function action(a,val){
  if(a==='simulate-alert'){simulateMessage(val);return}
  if(a==='receive'){
   const r=receive(st.sku,intake,amount)
-  if(r.count){show('messages')}
+  if(r.count||r.entry.asignadas.some(id=>client.avisosPago.some(m=>m.id===id))){show('messages')}
   else if(r.entry.asignadas.length){selectedOrder=r.entry.asignadas[0];show('order')}
   else if(mobile.matches){show('product')}
   else render()
@@ -804,15 +1134,74 @@ function action(a,val){
   draft=null;selectedOrder=o.id;show('order');notify('Nueva fecha estimada para todo el lote.');return
  }
 }
+function handleExpired(events){
+ if(!events.length)return
+ const current=trial&&trialRows().find(awaitingPayment)
+ if(trial){
+  switchPerson(current?current.cuenta:account,current?'messages':'order')
+  document.getElementById('toast').textContent=current?`La unidad pasó a ${demoNames[current.cuenta]}. Nuevo aviso y plazo completo.`:'Terminó el plazo. La unidad volvió al inventario.'
+  return
+ }
+ const hit=events.find(e=>e.id===(basketPay?.saldo||selectedOrder))
+ if(hit&&view==='checkout'&&basketPay?.saldo){
+  selectedOrder=hit.id;view='order';basketPay=null;enableError=false
+ }
+ if(events.some(e=>e.id===target)&&['cancel','expire'].includes(modal))modal=''
+ const latest=hit||events.at(-1)
+ const next=latest.siguiente&&engine.cuenta(account).pedidos.find(o=>o.id===latest.siguiente)
+ st.last={sku:latest.sku,detail:`Venció ${latest.id}. ${next?'La unidad pasó a '+next.id+'.':latest.siguiente?'La unidad pasó a la siguiente reserva.':'La unidad volvió al inventario.'}`}
+ const focus=document.activeElement, keep=focus?.id
+ save();render({start:!!hit})
+ if(keep)document.getElementById(keep)?.focus({preventScroll:true})
+ notify(st.last.detail)
+}
+function tick(){
+ if(ticking||!engine)return false
+ ticking=true
+ try{
+  if(snap.estado.pedidos.some(([,p])=>awaitingPayment(p)&&p.venceEn<=engine.ahora())&&syncFromStorage())return true
+  const events=engine.revisarVencimientos()
+  if(events.length){handleExpired(events);return true}
+  for(const timer of document.querySelectorAll('[data-end]'))timer.textContent=left(Number(timer.dataset.end))
+  const time=document.querySelector('#phone-time')
+  if(time)time.textContent=horaCaracas.format(engine.ahora()).slice(0,5)
+  const preview=document.querySelector('#preview-expiry')
+  if(preview&&draft)preview.textContent=when(engine.ahora()+selectedMinutes()*60000)
+  return false
+ }finally{ticking=false}
+}
+function syncFromStorage(){
+ let raw
+ try{raw=localStorage.getItem(keyFor())}catch{return false}
+ if(!saving||!raw||raw===lastSaved)return false
+ if(trial){startTrial(trialSource);return true}
+ const was=st, oldSku=st.sku
+ const incoming=JSON.parse(raw)
+ if(incoming?.v!==1)return false
+ const changed=JSON.stringify(incoming.datos)!==JSON.stringify(snap)
+ lastSaved=raw
+ if(!changed&&JSON.stringify(incoming.ui.carrito)===JSON.stringify(was.carrito)&&incoming.ui.sede===was.sede&&incoming.ui.seq===was.seq)return false
+ st={...incoming.ui,sku:oldSku,case:was.case}
+ engine=crearMotor(incoming.datos)
+ engine.revisarVencimientos();reloadModel()
+ modal='';basketPay=null;draft=null
+ if(view==='checkout')view=selectedOrder&&client.pedidos.some(o=>o.id===selectedOrder)?'order':'product'
+ if(view==='change')view='product'
+ if(view==='preview')beginDraft()
+ render();return true
+}
 document.addEventListener('click',e=>{
  const b=e.target.closest('button[data-action]')
  if(!b||b.disabled)return
  const name=b.dataset.action, val=b.dataset.value||''
  const keyboard=e.detail===0
  try{
+  if(syncFromStorage()){notify('El ejemplo cambió en otra pestaña. Revisa el estado actualizado.');return}
+  if(tick()&&!b.isConnected)return
   action(name,val)
  }catch(error){
   if(error?.codigo==='pago_rechazado'){enableError=true;render()}
+  else if(error?.codigo==='plazo_vencido'){basketPay=null;modal='';show('order')}
   else if(error?.codigo==='oferta_modificada'||error?.codigo==='sin_disponibilidad'){show(basketPay?.oferta?'product':'cart')}
   else if(!error?.codigo)console.error(error)
   notify(errMsg(error))
@@ -824,6 +1213,7 @@ document.addEventListener('click',e=>{
 })
 document.addEventListener('input',e=>{
  const el=e.target
+ if(el.id==='period'){draft.length=el.value;updatePeriod()}
  if(el.id==='search'){search=el.value;document.getElementById('results').innerHTML=results();app.querySelector('.scroller').scrollTop=0}
  if(el.id==='quota'||el.id==='arrival'){
   draft[el.id==='quota'?'qty':'date']=el.value;draft.dirty=true
@@ -832,11 +1222,15 @@ document.addEventListener('input',e=>{
 })
 document.addEventListener('change',e=>{
  const el=e.target
+ if(el.id==='unit'){draft.unit=Number(el.value);updatePeriod();return}
  if(el.id==='arrival'&&draft){
   draft.date=el.value;draft.dirty=true
   document.querySelector('#date-label').textContent=el.value?'Llegada el '+date(el.value):'Fecha por definir'
  }
- if(el.id==='sku'){updateSku(el.value);view='product';save();render({start:true});return}
+ if(el.id==='sku'){
+  if(tab==='plazo'){openDeadline(el.value);return}
+  updateSku(el.value);view='product';save();render({start:true});return
+ }
  if(el.dataset.flag||el.dataset.group){
   if(el.dataset.flag)draft[el.dataset.flag]=el.checked
   else{
@@ -844,7 +1238,7 @@ document.addEventListener('change',e=>{
     if(el.checked)s.add(el.value);else s.delete(el.value)
     draft[el.dataset.group]=[...s]
   }
-  draft.dirty=true;side()
+  draft.dirty=true;if(tab==='plazo')render();else side()
   const next=el.id?document.getElementById(el.id):[...panel.querySelectorAll('input[data-group]')].find(x=>x.dataset.group===el.dataset.group&&x.value===el.value)
   next?.focus({preventScroll:true})
  }
@@ -865,7 +1259,11 @@ document.addEventListener('keydown',e=>{
 })
 window.addEventListener('hashchange',goHash)
 mobile.addEventListener('change',()=>{
- menuOpen=mobile.matches&&['configurar','inventario'].includes(location.hash.slice(1));render()
+ menuOpen=mobile.matches&&['configurar','inventario','plazo'].includes(tab);render()
 })
-load();statusBar();goHash()
+window.addEventListener('storage',e=>{if(e.key===keyFor())syncFromStorage()})
+window.addEventListener('pageshow',()=>{syncFromStorage();tick()})
+document.addEventListener('visibilitychange',()=>{if(!document.hidden){syncFromStorage();tick()}})
+load();goHash()
+setInterval(tick,500)
 
